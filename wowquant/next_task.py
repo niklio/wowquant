@@ -3001,6 +3001,66 @@ class _Decision:
                     "Request the next task at the recheck time or when account evidence changes."],
         )
 
+    def vendor_carry_task(self):
+        """Dispatch 0%-regret craft-to-vendor carry using residual dry powder when AH work is idle."""
+        if not self.cfg.get("craft_to_vendor_carry_enabled", False) or not self.report:
+            return None
+        carry = (self.report.get("vendor_arbitrage") or {}).get("craft_to_vendor_carry") or {}
+        actions = carry.get("actions") or []
+        if not actions:
+            return None
+        # First, if any carry output is already crafted in bags, sell it to the NPC merchant!
+        bags = self.bags or {}
+        for action in actions:
+            item_id = int(action["item"])
+            held_qty = int(bags.get(item_id, 0) or bags.get(str(item_id), 0))
+            if held_qty > 0:
+                fields = {
+                    "strategy": "craft_to_vendor_carry",
+                    "item": item_id,
+                    "name": action["name"],
+                    "vendor_copper_per_unit": int(action["vendor_copper_per_unit"]),
+                    "expected_4h_regret_ratio": 0.0,
+                }
+                return self._vendor_exit_task(
+                    fields,
+                    held_qty,
+                    f"Sell {held_qty} × {action['name']} to {SKILLUP_SALE_MERCHANT} for guaranteed NPC vendor carry.",
+                    merchant=SKILLUP_SALE_MERCHANT,
+                )
+        # Otherwise, dispatch the highest-ROI affordable carry lot from residual dry powder.
+        spendable = max(0, int(self.spendable_cash or 0))
+        for action in actions:
+            spend = int(action.get("spend_copper", 0))
+            if spend <= 0 or spend > spendable:
+                continue
+            inputs_desc = ", ".join(f"{qty} × item:{ing}" for ing, qty in action.get("inputs", {}).items())
+            return _task(
+                "craft_to_vendor_carry",
+                "auction_house",
+                f"Deploy dry powder into 0%-regret NPC-vendor carry: craft {action['output_units']} × {action['name']} (+{action['gross_profit_copper']}c guaranteed).",
+                strategy="craft_to_vendor_carry",
+                exit_channel="npc_vendor",
+                item=int(action["item"]),
+                name=action["name"],
+                batches=int(action["batches"]),
+                output_units=int(action["output_units"]),
+                inputs=action["inputs"],
+                spend_copper=spend,
+                vendor_copper_per_unit=int(action["vendor_copper_per_unit"]),
+                vendor_proceeds_copper=int(action["vendor_proceeds_copper"]),
+                gross_profit_copper=int(action["gross_profit_copper"]),
+                roi=float(action["roi"]),
+                expected_4h_regret_ratio=0.0,
+                merchant=SKILLUP_SALE_MERCHANT,
+                checks=[
+                    f"Buy {inputs_desc} on the Auction House within {spend}c total spend.",
+                    f"Collect inputs from mailbox, craft {action['output_units']} × {action['name']}.",
+                    f"Sell finished lot to {SKILLUP_SALE_MERCHANT} at {action['vendor_copper_per_unit']}c each, then run ./wowq collect.",
+                ],
+            )
+        return None
+
     def choose(self, *, forecast_pending=False):
         if self.cfg.get("executor_live_merchant_enabled"):
             from .live_vendor import merchant_sale_confirm_argv, pending_merchant_sale
@@ -3116,6 +3176,10 @@ class _Decision:
                 return max(self.checkout_refreshes, key=lambda row: row[0])[1]
             if self.vendor_preparations:
                 return max(self.vendor_preparations, key=lambda row: row[0])[1]
+            if can_price and not blockers and evidence_task["kind"] != "collect_mail":
+                carry_task = self.vendor_carry_task()
+                if carry_task is not None:
+                    return carry_task
         return evidence_task
 
 

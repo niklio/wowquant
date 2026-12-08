@@ -16,3 +16,4 @@ HANDOFF.md
 native/forecast/replay.dylib
 native/forecast/replay.so
 tools/vision_ocr
+tools/wow_driver

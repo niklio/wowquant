@@ -243,3 +243,107 @@ def test_pareto_lot_indices_preserves_wallet_feasible_high_ticket_state():
     # Index 6 has funding = 350,000c (largest wallet-feasible state!).
     selected = pareto_lot_indices(frontier, maximum=6, wallet_cap=350_000.0)
     assert 6 in selected
+
+
+def test_craft_to_vendor_carry_plan_routes_dry_powder_with_zero_regret():
+    from wowquant.forecasts import Recipe
+    from wowquant.vendor_arbitrage import craft_to_vendor_carry_plan
+
+    base_h = 500000
+    t0 = base_h * HOUR
+    # Silk Cloth (4306) at 185c (second=195c) with 500 depth -> Silk Bandage (6450) NPC vendor 200c (+15c/unit, 0% regret!)
+    tape = Tape({
+        4306: {base_h: Quote(ts=t0, ask=185, second=195, listed=1000, depth=500, sure=200, low_trade=185)},
+    })
+    infos = {
+        6450: {"item": 6450, "name": "Silk Bandage", "class": 0, "bind_type": 0, "vendor": 200},
+        4306: {"item": 4306, "name": "Silk Cloth", "class": 7, "bind_type": 0, "vendor": 150},
+    }
+    specs = [Recipe(item=6450, key="craft:6450:7928", inputs={4306: 1}, output=1, cluster="first_aid")]
+    cfg = {
+        "craft_to_vendor_carry_enabled": True,
+        "craft_to_vendor_max_slots": 20,
+        "craft_to_vendor_depth_fraction": 0.5,
+        "max_input_market_share": 0.5,
+        "faction_cut": 0.05,
+    }
+    res = craft_to_vendor_carry_plan(tape, infos, specs, base_h, t0, starting_cash=100_000, cfg=cfg)
+    assert res["expected_4h_regret_ratio"] == 0.0
+    assert len(res["actions"]) == 1
+    action = res["actions"][0]
+    assert action["item"] == 6450
+    assert action["exit_channel"] == "npc_vendor"
+    assert action["gross_profit_copper"] > 0
+    assert action["spend_copper"] <= 100_000
+    assert res["pnl_per_copper_hour"] > 0
+
+
+def test_next_task_and_compact_decision_dispatch_vendor_carry():
+    from types import SimpleNamespace
+    from wowquant.executor_decision import build_compact_decision
+    from wowquant.next_task import _Decision
+
+    fake = SimpleNamespace(
+        cfg={"craft_to_vendor_carry_enabled": True, "house": 111},
+        character="Steve-?",
+        report={
+            "vendor_arbitrage": {
+                "craft_to_vendor_carry": {
+                    "actions": [{
+                        "strategy": "craft_to_vendor_carry",
+                        "exit_channel": "npc_vendor",
+                        "item": 6450,
+                        "name": "Silk Bandage",
+                        "batches": 400,
+                        "output_units": 400,
+                        "inputs": {4306: 400},
+                        "vendor_copper_per_unit": 200,
+                        "spend_copper": 77600,
+                        "vendor_proceeds_copper": 80000,
+                        "gross_profit_copper": 2400,
+                        "roi": 2400 / 77600,
+                        "expected_4h_regret_ratio": 0.0,
+                    }]
+                }
+            }
+        },
+        bags={},
+        spendable_cash=340000,
+        now=1796691766,
+        station="auction_house",
+        vendor_at=None,
+        report_ts=1796691766,
+        balance={"cash": 340000, "receivables": 0, "blocking_reasons": []},
+        book_at=1796691700,
+        owned_at=1796691700,
+        bags_at=1796691700,
+        mail_at=1796691700,
+        bank_at=1796691700,
+        only_future_mail=False,
+        receipt_candidates=[],
+        mail_times=[],
+        ensure_mailbox_state=lambda: {
+            "observed_at": 1796691700, "mailbox_at": 1796691700,
+            "complete": True, "estimated_collectible_copper": 0,
+        },
+        live_book_at=1796691700,
+        bag_at=1796691700,
+        wallet_at=1796691700,
+        owned_auction_at=1796691700,
+        progress_bag=None,
+        bag={"at": 1796691700},
+        depth_pass=None,
+        active_claim=None,
+        running_auction_queue=False,
+        ordinary_free_slots=20,
+    )
+    task = _Decision.vendor_carry_task(fake)
+    assert task is not None
+    assert task["kind"] == "craft_to_vendor_carry"
+    assert task["item"] == 6450
+    assert task["spend_copper"] == 77600
+    compact = build_compact_decision(fake, task)
+    assert compact["status"] == "ready"
+    assert compact["action"] == "craft_to_vendor_carry"
+    assert compact["limits"]["expected_4h_regret_ratio"] == 0.0
+    assert compact["limits"]["exit_channel"] == "npc_vendor"

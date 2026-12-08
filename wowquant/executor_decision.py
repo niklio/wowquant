@@ -4053,6 +4053,25 @@ def build_compact_decision(decision, legacy_task, *, handoff_task=None, canaries
             limits={"merchant": legacy_task["merchant"], "trading_authorized": False, "capture_only": True},
         )
 
+    if kind == "craft_to_vendor_carry":
+        return _make_decision(
+            decision, legacy_task_kind=kind, workflow="merchant", canary="always_on", canary_enabled=True,
+            status="ready", action="craft_to_vendor_carry", reason_code="craft_to_vendor_carry",
+            reason=legacy_task["reason"], station_target="auction_house",
+            ids={"item": legacy_task["item"], "merchant": legacy_task["merchant"]},
+            limits={
+                "batches": legacy_task["batches"],
+                "output_units": legacy_task["output_units"],
+                "inputs": legacy_task["inputs"],
+                "spend_copper": legacy_task["spend_copper"],
+                "vendor_copper_per_unit": legacy_task["vendor_copper_per_unit"],
+                "gross_profit_copper": legacy_task["gross_profit_copper"],
+                "merchant": legacy_task["merchant"],
+                "expected_4h_regret_ratio": 0.0,
+                "exit_channel": "npc_vendor",
+            },
+        )
+
     if kind in ("check_bank_stock", "withdraw_bank_stock") and decision.cfg.get("executor_live_bank_enabled"):
         preparation = legacy_task.get("before_withdrawal_argv")
         withdrawal = kind == "withdraw_bank_stock"

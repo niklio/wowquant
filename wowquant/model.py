@@ -2770,6 +2770,15 @@ def allocate(cands, scenarios, base, holdings, cfg):
     )
     regret_summary = portfolio_regret_summary(cands, integer, state_batches)
     regret_summary["deployment_preserving_4h_regret_status"] = dp_regret_status
+    cvar_lambda = float(cfg.get("cvar_velocity_penalty_lambda", 0.25))
+    locked_ch_total = float(metrics["locked_equity_hours"] * equity)
+    cvar_adj_velocity = (
+        (exact_robust_return * equity - cvar_lambda * cvar) / locked_ch_total
+        if locked_ch_total > 1e-9 else 0.0
+    )
+    regret_summary["portfolio_cvar95_gold"] = float(cvar) / 10000.0
+    regret_summary["portfolio_cvar95_adjusted_pnl_per_copper_hour"] = float(cvar_adj_velocity)
+    regret_summary["cvar_velocity_penalty_lambda"] = cvar_lambda
     return plan, {"cash_budget_gold": cash/10000,
                   "craft_queue_minutes_budget":craft_queue_budget,
                   "craft_queue_minutes_used":float(daily_craft_minutes@integer),

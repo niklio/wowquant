@@ -2149,5 +2149,8 @@ def write_report(db,result,directory=None):
         if result.get("account_revalidation"):
             db.execute("INSERT INTO account_only_report_vintages VALUES (?,?)",
                        (result["ts"],result["market_fit_origin_at"]))
+    vendor_carry=(result.get("vendor_arbitrage") or {}).get("craft_to_vendor_carry")
+    if vendor_carry is not None and isinstance(contract, dict):
+        contract = {**contract, "vendor_carry": vendor_carry}
     publish(directory/"execution_plan.json",json.dumps(contract,indent=2,allow_nan=False)+"\n")
     return directory/"latest.md"

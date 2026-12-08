@@ -21,7 +21,7 @@ from .store import ROOT, config, connect
 
 SERVICE_DIR=ROOT/"data"/"forecast-service"
 START_SECONDS=4
-REQUEST_SECONDS=100
+REQUEST_SECONDS=120
 SHADOW_TIMEOUT_SECONDS=75
 MAX_SHADOW_CHILDREN=4
 
@@ -191,7 +191,11 @@ def serve():
                                 db,cfg,forecast_workers=cfg.get("live_forecast_workers",1),
                                 prepared=prepared,defer_shadow=lambda *args:queued.append(args),
                             )
-                        client.send({"report":report})
+                        try:
+                            client.send({"report":report})
+                        except (OSError,EOFError) as send_exc:
+                            queued.clear()
+                            print(f"Forecast service client disconnected during send: {send_exc}",flush=True)
                     except Exception as exc:
                         queued.clear()
                         prepared=PreparedMarket()

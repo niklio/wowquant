@@ -1156,9 +1156,143 @@ def official_portfolio_integration(risk,sleeve,equity_copper):
     return result,diagnostic
 
 
+def craft_to_vendor_carry_plan(tape, infos, craft_specs, hour, now, starting_cash, cfg):
+    """Route residual dry powder into 0%-regret known craft-to-vendor carry recipes.
+
+    Evaluates known recipes (e.g., Silk Bandage 6450, Simple Poultice 255716) whose
+    guaranteed NPC vendor payout strictly exceeds conservative AH input acquisition
+    cost. Bounded by visible AH input depth fraction, bag-slot capacity, and
+    residual dry powder. Never mixes with AH-resale craft tickets.
+    """
+    starting_cash = max(0, int(starting_cash))
+    if not cfg.get("craft_to_vendor_carry_enabled", True) or not craft_specs or starting_cash <= 0:
+        return {
+            "enabled": bool(cfg.get("craft_to_vendor_carry_enabled", True)),
+            "starting_dry_powder_copper": starting_cash,
+            "total_spend_copper": 0,
+            "total_vendor_proceeds_copper": 0,
+            "total_gross_profit_copper": 0,
+            "expected_4h_regret_ratio": 0.0,
+            "estimated_occupancy_hours": 0.5,
+            "pnl_per_copper_hour": 0.0,
+            "actions": [],
+        }
+    from .forecasts import craft_input_curve, curve_average_price
+
+    depth_frac = max(0.05, min(1.0, float(cfg.get("craft_to_vendor_depth_fraction", 0.5))))
+    max_slots = max(1, int(cfg.get("craft_to_vendor_max_slots", 20)))
+    max_units_per_slot = 20
+    opps = []
+    for spec in craft_specs:
+        v = vendor_price(infos.get(spec.item), cfg)
+        if not v:
+            continue
+        curves = {}
+        ok = True
+        for ing, req in spec.inputs.items():
+            obs = tape.get(ing, hour)
+            curve = craft_input_curve(tape, ing, obs, now, cfg, "craft")
+            if not curve or (curve.get("source_kind") != "npc_vendor" and not obs):
+                ok = False
+                break
+            curves[ing] = curve
+        if not ok:
+            continue
+        cost1 = 0.0
+        max_batches = 10**9
+        for ing, req in spec.inputs.items():
+            term = curve_average_price(curves[ing], req)
+            if term is None:
+                ok = False
+                break
+            cost1 += float(term[0]) * req
+            avail = int(math.floor(curves[ing]["capacity"] * depth_frac)) // req
+            max_batches = min(max_batches, avail)
+        if not ok or cost1 <= 0 or max_batches < 1:
+            continue
+        unit_payout = float(v) * int(spec.output)
+        unit_edge = unit_payout - cost1
+        if unit_edge <= 0:
+            continue
+        slot_cap = max(1, (max_slots * max_units_per_slot) // max(1, int(spec.output)))
+        cap = min(max_batches, slot_cap)
+        opps.append({
+            "spec": spec,
+            "curves": curves,
+            "vendor": int(v),
+            "cost1": cost1,
+            "unit_edge": unit_edge,
+            "roi": unit_edge / cost1,
+            "cap": cap,
+        })
+
+    opps.sort(key=lambda row: (row["roi"], row["unit_edge"]), reverse=True)
+    rem_cash = float(starting_cash)
+    tot_spend = 0
+    tot_proceeds = 0
+    tot_profit = 0
+    actions = []
+    for o in opps:
+        spec = o["spec"]
+        if rem_cash < o["cost1"]:
+            continue
+        batches = min(o["cap"], int(rem_cash // o["cost1"]))
+        if batches < 1:
+            continue
+        # Re-price exact ladder cost at selected batches
+        exact_spend = 0.0
+        ok = True
+        for ing, req in spec.inputs.items():
+            term = curve_average_price(o["curves"][ing], req * batches)
+            if term is None:
+                ok = False
+                break
+            exact_spend += float(term[0]) * req * batches
+        if not ok or exact_spend <= 0 or exact_spend > rem_cash + 1e-6:
+            continue
+        proceeds = int(batches * spec.output * o["vendor"])
+        spend_int = int(math.ceil(exact_spend))
+        profit = proceeds - spend_int
+        if profit <= 0:
+            continue
+        rem_cash -= spend_int
+        tot_spend += spend_int
+        tot_proceeds += proceeds
+        tot_profit += profit
+        actions.append({
+            "strategy": "craft_to_vendor_carry",
+            "exit_channel": "npc_vendor",
+            "item": int(spec.item),
+            "name": (infos.get(spec.item) or {}).get("name", str(spec.item)),
+            "batches": int(batches),
+            "output_units": int(batches * spec.output),
+            "inputs": {int(k): int(v * batches) for k, v in spec.inputs.items()},
+            "vendor_copper_per_unit": int(o["vendor"]),
+            "spend_copper": spend_int,
+            "vendor_proceeds_copper": proceeds,
+            "gross_profit_copper": profit,
+            "roi": float(profit / spend_int),
+            "expected_4h_regret_ratio": 0.0,
+        })
+
+    occ_h = 0.5
+    pnl_per_ch = float(tot_profit / (tot_spend * occ_h)) if tot_spend > 0 else 0.0
+    return {
+        "enabled": True,
+        "starting_dry_powder_copper": starting_cash,
+        "total_spend_copper": tot_spend,
+        "total_vendor_proceeds_copper": tot_proceeds,
+        "total_gross_profit_copper": tot_profit,
+        "expected_4h_regret_ratio": 0.0,
+        "estimated_occupancy_hours": occ_h,
+        "pnl_per_copper_hour": pnl_per_ch,
+        "actions": actions,
+    }
+
+
 def report(db,cfg,tape,infos,prices,hour,now,starting_cash,equity_copper,
            balance_blockers=(),production_turnover_copper=0,
-           daily_equity_turnover_target=None):
+           daily_equity_turnover_target=None,craft_specs=()):
     target=turnover_target_context(
         equity_copper,production_turnover_copper,
         (cfg.get("minimum_daily_equity_turnover",3.0)
@@ -1192,11 +1326,15 @@ def report(db,cfg,tape,infos,prices,hour,now,starting_cash,equity_copper,
         db,cfg,infos,candidates,now,starting_cash,equity_copper,balance_blockers,
         target,
     )
+    carry=craft_to_vendor_carry_plan(
+        tape,infos,craft_specs,hour,now,starting_cash,cfg,
+    )
     return {
         "strategy":STRATEGY,
         "turnover_target":target,
         "market_book_upper_bound":public,
         "live_execution_checklist":live,
+        "craft_to_vendor_carry":carry,
         "official_portfolio_inclusion":False,
         "official_sharpe_inclusion":False,
         "official_deployment_inclusion":False,

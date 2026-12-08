@@ -1663,6 +1663,7 @@ def test_running_queue_restores_only_its_bound_initial_checkpoint(tmp_path):
     ("auction_house", "thurman_mullby", "live support advance observed_endpoint_outside_trajectory", "merchant"),
     ("auction_house", "mailbox", "lost local route continuity toward mailbox", "mailbox"),
     ("auction_house", "mailbox", "no locally connected forward direction", "mailbox"),
+    ("auction_house", "mailbox", "settled support changed before forward publication", "mailbox"),
     ("auction_house", "mailbox", "no fresh authenticated capture", "mailbox"),
     ("mailbox", "auction_house", "no fresh authenticated capture", "auction_house"),
     ("mailbox", "auction_house", "no fresh authenticated stationary capture", "auction_house"),
@@ -1760,6 +1761,44 @@ def test_start_recovery_and_continuation_endpoint_stops_return_mailbox_route_con
         "./.venv/bin/python", "-m", "wowquant.route_continuation",
         "--prior-trace", str(trace), "--prior-proof", str(proof), "--destination", "mailbox",
         "--output-dir", str(navigation / f"ironbar-mail-recovery-continuation-{stamp}"),
+    ]
+    db.close()
+
+
+def test_mailbox_to_auction_house_start_floor_refusal_returns_auction_house_route_continuation(tmp_path):
+    session = tmp_path / "session"
+    navigation = session / "navigation"
+    navigation.mkdir(parents=True)
+    trace = navigation / "task-4022.jsonl"
+    proof = navigation / "mailbox-thurman-to-auction_house-proof.json"
+    stamp = NOW * 1000
+    (tmp_path / "current-executor-session.json").write_text(json.dumps({"session": str(session)}))
+    (session / "EXECUTOR_STATE.json").write_text(json.dumps({
+        "queue_status": "idle",
+        "native_trip_in_flight": {
+            "source": "mailbox",
+            "destination": "auction_house",
+            "trace": "navigation/task-4022.jsonl",
+        },
+    }))
+    trace.write_text("\n".join(map(json.dumps, [
+        {"event": "station_route_started", "from": "mailbox", "to": "auction_house",
+         "started_at_epoch_ms": stamp - 100},
+        {"event": "collision_roundtrip_shutdown_finished", "actuator_release_method": "terminal_receipt"},
+        {"event": "qwen_ghost_supervisor_error",
+         "error": "Collision roundtrip: start support is on a different floor"},
+        {"event": "collision_roundtrip_attempt_finished", "outcome": "failed",
+         "finished_at_epoch_ms": stamp, "collision_roundtrip_proof": str(proof)},
+    ])))
+    db = connect(tmp_path / "research.sqlite3")
+    stop = next_decision(db, config(), NOW, station="unknown", in_flight=session_in_flight_state(tmp_path))
+    assert stop["action"] == "prepare_auction_house_route_continuation"
+    assert stop["reason_code"] == "auction_house_route_stopped_with_keys_released"
+    assert stop["limits"] == {"travel_authorized": False, "trading_authorized": False}
+    assert stop["command_argv"] == [
+        "./.venv/bin/python", "-m", "wowquant.route_continuation",
+        "--prior-trace", str(trace), "--prior-proof", str(proof), "--destination", "auction_house",
+        "--output-dir", str(navigation / f"task-4022-continuation-{stamp}"),
     ]
     db.close()
 

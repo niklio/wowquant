@@ -53,6 +53,10 @@ DIAGNOSTIC_SHARPE_POLICY_CONFIG_KEYS = (
     "exact_grouped_state_limit",
     "execution_mode",
     "confirmed_trade_price_cap_enabled",
+    "craft_to_vendor_carry_enabled",
+    "craft_to_vendor_depth_fraction",
+    "craft_to_vendor_max_slots",
+    "cvar_velocity_penalty_lambda",
     "deployment_preserving_4h_regret_enabled",
     "faction_cut",
     "forecast_lookback_days",
@@ -88,6 +92,7 @@ DIAGNOSTIC_SHARPE_POLICY_CONFIG_KEYS = (
     "neutral_cut",
     "optimizer_horizon_hours",
     "ordinary_forecast_fdr",
+    "portfolio_target_role",
     "price_discount_grid",
     "price_frontier_adaptive_breakpoints",
     "price_frontier_adaptive_research_enabled",
@@ -113,6 +118,7 @@ DIAGNOSTIC_SHARPE_POLICY_CONFIG_KEYS = (
     "ticket_overhead_minutes",
     "timezone",
     "tsm_enabled",
+    "working_inventory_enabled",
 )
 
 
@@ -980,7 +986,10 @@ def decision(db,cfg,now=None,*,forecast_workers=1,prepared=None,defer_shadow=Non
     # modeled target onto a later live output book.  The paired Sharpe
     # experiment must compare selectors on one common opening-price basis.
     champion_policy_plan=deepcopy(plan)
-    plan,risk=attach_working_inventory(session,plan,risk,cash,equity)
+    if cfg.get("working_inventory_enabled",True):
+        plan,risk=attach_working_inventory(session,plan,risk,cash,equity)
+    else:
+        risk={k:v for k,v in risk.items() if k!="_working_inventory_sources"}
     # Research-only replacement-input coverage.  The helper is pure with
     # respect to plan/risk and is intentionally kept outside those official
     # objects so sparse historical ladder collection cannot resize the plan.
@@ -1062,6 +1071,7 @@ def decision(db,cfg,now=None,*,forecast_workers=1,prepared=None,defer_shadow=Non
             daily_equity_turnover_target=cfg.get(
                 "minimum_daily_equity_turnover",3.0
             ),
+            craft_specs=[s for s in specs if s.strategy=="craft"],
         )
     # This is an execution-isolated research sleeve. It consumes the frozen
     # production result only to derive a one-day downside budget and remaining
@@ -1089,9 +1099,12 @@ def decision(db,cfg,now=None,*,forecast_workers=1,prepared=None,defer_shadow=Non
             session,risk_holdings,available,equity,pending,
             include_working_inventory_sources=True,
         ))
-        conditional,conditional_risk=attach_working_inventory(
-            session,conditional,conditional_risk,available,equity
-        )
+        if cfg.get("working_inventory_enabled",True):
+            conditional,conditional_risk=attach_working_inventory(
+                session,conditional,conditional_risk,available,equity
+            )
+        else:
+            conditional_risk={k:v for k,v in conditional_risk.items() if k!="_working_inventory_sources"}
         _,conditional_alpha_checks=prospective_alpha_control(
             alpha_evidence,conditional,equity,cfg
         )

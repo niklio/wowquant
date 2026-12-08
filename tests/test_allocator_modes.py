@@ -33,6 +33,7 @@ def sizing_config(**updates):
         min_profit_gold=0,
         minimum_deployed_equity_fraction=0,
         minimum_daily_equity_turnover=0,
+        portfolio_target_role="mandate",
         portfolio_objective="net_pnl",
         daily_volatility_target=None,
         max_trades=None,

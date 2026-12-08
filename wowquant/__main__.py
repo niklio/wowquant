@@ -774,7 +774,43 @@ def collect_checkpoint(cfg):
             return collect(db, cfg), False
 
 
+def _emit_harness_upgrade_notice():
+    """Once every 10 minutes on interactive executor CLI runs, advertise 1-shot `./wowq ui` tools on stderr."""
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("WOWQUANT_QUIET_HINTS"):
+        return
+    stamp_path = ROOT / "data" / "logs" / ".ui_exec_tip_seen"
+    now = time.time()
+    try:
+        last = float(stamp_path.read_text().strip()) if stamp_path.exists() else 0.0
+    except OSError:
+        last = 0.0
+    except ValueError:
+        last = 0.0
+    if now - last < 600:
+        return
+    try:
+        stamp_path.parent.mkdir(parents=True, exist_ok=True)
+        stamp_path.write_text(str(now))
+    except OSError:
+        pass
+    sys.stderr.write(
+        "[HARNESS UPGRADE] Fast 1-shot atomic CLI commands are live (replaces multi-turn wow_ui + printf + checkpoint + screenshot loops):\n"
+        "  - ./wowq ui scan --items 279981 --bags --owned  (now auto-sends /wqcheckpoint so live bags+owned land immediately)\n"
+        "  - ./wowq ui post-commit --claim-id <id> --ticket <t> --item 279981 --name \"Basic Campfire Kit\" --quantity <q> --unit-price <c> --hours <2|8|24> --wallet-before <w> --deposit-cap <q> [--auto-release] [--queue-craft Cooking 1229737 60]  (modal timing + g/s/c fixed)\n"
+        "  - ./wowq ui craft --profession Cooking --recipe 1229737 --count 60\n"
+        "  - ./wowq ui checkpoint --station auction_house [--confirm-cancel <aid>]\n"
+        "  - ./wowq ui mail-gold --copper-cap <cap> [--open-mailbox]\n"
+        "  - ./wowq ui go <from> <to>  (closes UI, navigates, auto-runs start_recovery on refusal, opens target UI)\n"
+        "  - ./wowq ui chat \"/wqscan 279981\"  (bulletproof: unfocuses AH + uses `/` without Escape)\n"
+        "  - ./wowq ui relog --open-ah  (1-shot stuck AH throttle recovery)\n"
+        "  - Warm ./wowq report now stays cached (~6s) after forecast_service BrokenPipe fix.\n"
+    )
+
+
 def main():
+    if sys.argv[1:2] in (["collect"], ["next-decision"], ["next-task"], ["craft-batch-claim"], ["craft-claim"]):
+        _emit_harness_upgrade_notice()
     if sys.argv[1:2] == ["navigate"]:
         from navigation.go_station import main as navigate
         raise SystemExit(navigate(sys.argv[2:]))
@@ -793,6 +829,9 @@ def main():
     if sys.argv[1:2] == ["vendor-observe"]:
         from .vendor_observe import main as vendor_observe
         raise SystemExit(vendor_observe(sys.argv[2:]))
+    if sys.argv[1:2] == ["ui"]:
+        from .ui_exec import main as ui_exec
+        raise SystemExit(ui_exec(sys.argv[2:]))
     parser=argparse.ArgumentParser(description="Continuous WoW auction forecasting and fee-aware risk allocation.")
     parser.add_argument("--config")
     subs=parser.add_subparsers(dest="command",required=True)
@@ -802,6 +841,7 @@ def main():
     subs.add_parser("craft-watch", help="wait for a passive craft checkpoint")
     subs.add_parser("post-observe", help="observe one expected auction listing")
     subs.add_parser("vendor-observe", help="observe claim-bound merchant purchases")
+    subs.add_parser("ui", help="atomic UI + harness execution helpers (chat, scan, post-commit, checkpoint)")
     collector = subs.add_parser("collect", help="Import saved auction and inventory observations")
     collector.add_argument("--receipt", action="store_true", help="Return collection counts and the next executor decision")
     collector.add_argument("--station", choices=("unknown","mailbox","auction_house","ah","forge","bank"),

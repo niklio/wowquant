@@ -31,11 +31,11 @@
   "regret_horizon_hours": 4,
   "confirmed_trade_price_cap_enabled": true,
   "four_hour_regret_unsold_vendor_salvage": true,
-  "deployment_preserving_4h_regret_enabled": true,
+  "deployment_preserving_4h_regret_enabled": false,
   "min_deployment_retention_fraction": 0.95,
   "target_portfolio_4h_regret_ratio": 0.05,
-  "max_portfolio_4h_regret_ratio": null,
-  "max_candidate_4h_regret_ratio": null,
+  "max_portfolio_4h_regret_ratio": 0.25,
+  "max_candidate_4h_regret_ratio": 0.3,
   "craft_purchase_to_post_lag_hours": 1,
   "portfolio_objective": "net_sharpe",
   "joint_target_attainment": true,
@@ -162,5 +162,11 @@
   "executor_live_handoff_enabled": true,
   "executor_live_ledger_enabled": true,
   "executor_live_mail_enabled": true,
-  "executor_live_merchant_enabled": true
+  "executor_live_merchant_enabled": true,
+  "craft_to_vendor_carry_enabled": true,
+  "craft_to_vendor_depth_fraction": 0.5,
+  "craft_to_vendor_max_slots": 20,
+  "cvar_velocity_penalty_lambda": 0.25,
+  "portfolio_target_role": "diagnostic",
+  "working_inventory_enabled": false
 }
