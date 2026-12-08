@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Quant Capture
+## Notes: Passive local auction capture and player-requested depth scans.
+## Author: Local research
+## Version: 0.3.0
+## SavedVariables: WowQuantDB
+## OptionalDeps: ForeverProfiteer_Data
+CommodityQuote.lua
+Capture.lua

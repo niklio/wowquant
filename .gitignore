@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Personal config, local databases, and generated reports
+config.json
+data/
+reports/
+HANDOFF.md
+*.log
+
+# Compiled native artifacts
+native/forecast/replay.dylib
+native/forecast/replay.so
+tools/vision_ocr

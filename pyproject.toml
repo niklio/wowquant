@@ -1,0 +1,10 @@
+[project]
+name = "wow-quant"
+version = "0.1.0"
+description = "Continuous fee-aware WoW auction forecasting and risk allocation"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2.0", "scipy>=1.13", "Pillow>=11.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
